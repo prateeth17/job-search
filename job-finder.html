@@ -1,0 +1,186 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>JOB FINDER</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+:root{--bg:#f5f7fb;--card:#fff;--tx:#18202e;--mu:#667085;--pr:#2457d6;--bd:#dde3ee;--ok:#13795b;--bad:#b42318}
+[data-theme=dark]{--bg:#0f1420;--card:#182030;--tx:#e8edf7;--mu:#9aa6bd;--pr:#6b93ff;--bd:#2a3550;--ok:#4cc79b;--bad:#ff8a80}
+*{box-sizing:border-box}body{margin:0;font:15px/1.5 system-ui,sans-serif;background:var(--bg);color:var(--tx)}
+header{display:flex;align-items:center;gap:12px;padding:10px 16px;background:var(--card);border-bottom:1px solid var(--bd);position:sticky;top:0;z-index:5;flex-wrap:wrap}
+header b{font-size:18px;color:var(--pr)}nav{display:flex;gap:4px;flex:1;flex-wrap:wrap}
+nav a,.btn{cursor:pointer;padding:7px 12px;border-radius:8px;border:1px solid var(--bd);background:var(--card);color:var(--tx);font:inherit;text-decoration:none}
+nav a.on{background:var(--pr);color:#fff;border-color:var(--pr)}.btn.p{background:var(--pr);color:#fff;border-color:var(--pr)}.btn.d{color:var(--bad)}
+.av{width:36px;height:36px;border-radius:50%;background:var(--pr);color:#fff;display:grid;place-items:center;font-weight:700;cursor:pointer}
+main{max-width:1100px;margin:0 auto;padding:16px}.card{background:var(--card);border:1px solid var(--bd);border-radius:12px;padding:16px;margin-bottom:12px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:10px}
+label{display:block;font-size:12px;font-weight:600;color:var(--mu);margin-bottom:3px;text-transform:uppercase}
+input,select,textarea{width:100%;padding:8px;border:1px solid var(--bd);border-radius:8px;background:var(--bg);color:var(--tx);font:inherit}
+select[multiple]{height:110px}.chip{display:inline-flex;gap:6px;background:var(--bg);border:1px solid var(--bd);border-radius:99px;padding:2px 10px;margin:2px;font-size:13px}
+.chip button{border:0;background:none;color:var(--mu);cursor:pointer}.tag{font-size:12px;padding:1px 8px;border-radius:6px;background:var(--bg);border:1px solid var(--bd);margin-right:4px}
+.ok{color:var(--ok)}.bad{color:var(--bad)}.mu{color:var(--mu)}.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.pop{position:absolute;right:16px;top:58px;width:250px;z-index:9}#toast{position:fixed;bottom:16px;left:50%;transform:translateX(-50%);background:#18202e;color:#fff;padding:10px 16px;border-radius:8px;display:none;z-index:20}
+h2{margin:8px 0}h3{margin:0}.auth{max-width:380px;margin:40px auto}table{width:100%;border-collapse:collapse}td,th{padding:6px;border-bottom:1px solid var(--bd);text-align:left}
+</style></head><body>
+<div id="app"></div><div id="toast"></div>
+<script>
+const $=s=>document.querySelector(s);
+const YEARS=[2022,2023,2024,2025,2026,2027,2028,'Other','Experienced / Not Applicable'];
+const DOMAINS=["Software Development","Frontend Development","Backend Development","Full Stack Development","Python Development","Java Development","C/C++ Development","Web Development","Mobile App Development","Data Science","Artificial Intelligence","Machine Learning","Data Analytics","Cloud Computing","Cybersecurity","DevOps","UI/UX Design","Software Testing","Quality Assurance","Embedded Systems","Electrical Engineering","Mechanical Engineering","Civil Engineering","Electronics and Communication","Human Resources","Marketing","Finance","Business Administration","Digital Marketing","Other"];
+const MODES=["Remote","Work From Home","Hybrid","On-site"],TYPES=["Full-Time","Part-Time","Internship"],LEVELS=["Fresher","Experienced"],STAT=["Interested","Applied","Assessment","Interview","Selected","Rejected"];
+let DB=JSON.parse(localStorage.getItem('jobfinder')||'null')||{users:[],jobs:[],session:null,years:YEARS};
+const save=()=>localStorage.setItem('jobfinder',JSON.stringify(DB));
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const me=()=>DB.users.find(u=>u.email===DB.session);
+const today=()=>new Date().toISOString().slice(0,10);
+function toast(m){const t=$('#toast');t.textContent=m;t.style.display='block';setTimeout(()=>t.style.display='none',2500)}
+// ---- password hashing (PBKDF2, built into the browser, no libraries) ----
+async function hash(p,salt){const k=await crypto.subtle.importKey('raw',new TextEncoder().encode(p),'PBKDF2',false,['deriveBits']);
+ const b=await crypto.subtle.deriveBits({name:'PBKDF2',salt:new TextEncoder().encode(salt),iterations:150000,hash:'SHA-256'},k,256);
+ return [...new Uint8Array(b)].map(x=>x.toString(16).padStart(2,'0')).join('')}
+const rnd=()=>[...crypto.getRandomValues(new Uint8Array(12))].map(x=>x.toString(16)).join('');
+// ---- state ----
+let page='dashboard',authMode='login',filters={years:'',locs:[],domains:[],kw:'',types:[],level:'',adv:{}},viewId=null,menu=false,showAdv=false,adminTab='stats';
+const nav=p=>{page=p;menu=false;render()};
+// ---- auth ----
+async function doRegister(e){e.preventDefault();const f=new FormData(e.target),name=f.get('name').trim(),email=f.get('email').trim().toLowerCase(),pw=f.get('pw');
+ if(!name||!/^\S+@\S+\.\S+$/.test(email))return toast('Enter a valid name and email');if(pw.length<8)return toast('Password must be at least 8 characters');
+ if(DB.users.some(u=>u.email===email))return toast('Email already registered');
+ const salt=rnd();DB.users.push({name,email,salt,hash:await hash(pw,salt),admin:DB.users.length===0,saved:[],apps:[],viewed:[],notes:[],prefs:{year:'',locs:'',domains:[],skills:'',type:'',level:''},theme:'light'});
+ DB.session=email;save();toast('Account created');page='dashboard';render()}
+async function doLogin(e){e.preventDefault();const f=new FormData(e.target),u=DB.users.find(x=>x.email===f.get('email').trim().toLowerCase());
+ if(!u||u.hash!==await hash(f.get('pw'),u.salt))return toast('Incorrect email or password');DB.session=u.email;save();page='dashboard';render()}
+async function doReset(e){e.preventDefault();const f=new FormData(e.target),u=DB.users.find(x=>x.email===f.get('email').trim().toLowerCase());
+ if(!u)return toast('No account with that email');if(f.get('pw').length<8)return toast('Password must be at least 8 characters');
+ u.salt=rnd();u.hash=await hash(f.get('pw'),u.salt);save();authMode='login';toast('Password reset. Please log in.');render()}
+const logout=()=>{DB.session=null;save();menu=false;render()};
+// ---- job helpers ----
+const live=j=>!j.expired&&!(j.deadline&&j.deadline<today());
+function match(j,f){
+ if(f.years&&f.years!=='Experienced / Not Applicable'&&j.years?.length&&!j.years.map(String).includes(String(f.years)))return false;
+ if(f.years==='Experienced / Not Applicable'&&j.level==='Fresher')return false;
+ if(f.locs.length&&!f.locs.some(l=>(j.location+' '+j.mode).toLowerCase().includes(l.toLowerCase())))return false;
+ if(f.domains.length&&!f.domains.includes(j.domain))return false;
+ if(f.kw){const h=[j.title,j.company,j.skills.join(' '),j.desc,j.qual].join(' ').toLowerCase();if(!f.kw.toLowerCase().split(/\s+/).every(w=>h.includes(w)))return false}
+ if(f.types.length&&!f.types.includes(j.type))return false;
+ if(f.level&&j.level!==f.level)return false;
+ const a=f.adv;if(a.mode&&j.mode!==a.mode)return false;if(a.minSal&&(+j.salary||0)<+a.minSal)return false;if(a.maxSal&&(+j.salary||0)>+a.maxSal)return false;
+ if(a.minExp&&(+j.exp||0)<+a.minExp)return false;if(a.maxExp&&(+j.exp||0)>+a.maxExp)return false;
+ if(a.edu&&!(j.qual||'').toLowerCase().includes(a.edu.toLowerCase()))return false;
+ if(a.skill&&!j.skills.join(' ').toLowerCase().includes(a.skill.toLowerCase()))return false;
+ if(a.company&&!j.company.toLowerCase().includes(a.company.toLowerCase()))return false;if(a.since&&j.posted<a.since)return false;
+ return true}
+const getResults=()=>DB.jobs.filter(live).filter(j=>match(j,filters));
+function card(j){const u=me(),sv=u.saved.includes(j.id);
+ return `<div class="card"><div class="row"><div style="flex:1"><h3>${esc(j.title)}</h3><div>${j.logo?`<img src="${esc(j.logo)}" height="18" alt=""> `:''}<b>${esc(j.company)}</b> · ${esc(j.location)}</div></div>
+ <span class="${j.verified?'ok':'bad'}">${j.verified?'✔ Verified':'⚠ Unverified link'}</span></div>
+ <div style="margin:8px 0"><span class="tag">${esc(j.type)}</span><span class="tag">${esc(j.level)}${j.exp?' · '+esc(j.exp)+' yrs':''}</span><span class="tag">${esc(j.mode)}</span><span class="tag">${esc(j.domain)}</span>${j.salary?`<span class="tag">Pay: ${esc(j.salary)}</span>`:''}</div>
+ <div class="mu">Skills: ${esc(j.skills.join(', '))||'—'} · Eligible years: ${j.years?.length?esc(j.years.join(', ')):'Not specified'}<br>Posted ${esc(j.posted||'—')} · Deadline ${esc(j.deadline||'not stated')} · Source: ${esc(j.source)}</div>
+ <div class="row" style="margin-top:10px"><button class="btn" onclick="toggleSave('${j.id}')">${sv?'★ Saved':'☆ Save Job'}</button><button class="btn" onclick="openJob('${j.id}')">View Details</button>${applyBtn(j)}</div></div>`}
+const applyBtn=j=>j.url?`<a class="btn p" href="${esc(j.url)}" target="_blank" rel="noopener noreferrer">APPLY NOW ↗ <small>${esc(j.source)}</small></a>`:`<span class="btn mu">Application link unavailable</span>`;
+function toggleSave(id){const u=me();u.saved=u.saved.includes(id)?u.saved.filter(x=>x!==id):[...u.saved,id];save();render()}
+function openJob(id){const u=me();u.viewed=[id,...u.viewed.filter(x=>x!==id)].slice(0,10);save();viewId=id;page='detail';render()}
+function track(id){const u=me();if(u.apps.some(a=>a.id===id))return toast('Already tracked');u.apps.push({id,status:'Interested',date:today(),note:'',hist:[{s:'Interested',d:today()}]});save();toast('Added to My Applications');render()}
+function setStatus(id,s){const a=me().apps.find(x=>x.id===id);a.status=s;a.hist.push({s,d:today()});if(s==='Applied')a.date=today();save();render()}
+function setNote(id,v){me().apps.find(x=>x.id===id).note=v;save()}
+function delApp(id){const u=me();u.apps=u.apps.filter(a=>a.id!==id);save();render()}
+function recommended(){const p=me().prefs,f={years:p.year,locs:p.locs?p.locs.split(',').map(s=>s.trim()).filter(Boolean):[],domains:p.domains,kw:'',types:p.type?[p.type]:[],level:p.level,adv:{}};
+ const sk=p.skills.toLowerCase().split(',').map(s=>s.trim()).filter(Boolean);
+ return DB.jobs.filter(live).filter(j=>match(j,f)).filter(j=>!sk.length||sk.some(s=>j.skills.join(' ').toLowerCase().includes(s))).slice(0,4)}
+const jobOf=id=>DB.jobs.find(j=>j.id===id);
+function notifs(){const u=me(),n=[];DB.jobs.forEach(j=>{const t=u.saved.includes(j.id)||u.apps.some(a=>a.id===j.id);
+ if(t&&j.expired)n.push(`Expired: ${j.title} at ${j.company}`);else if(t&&j.deadline){const d=(new Date(j.deadline)-new Date(today()))/864e5;if(d<0)n.push(`Deadline passed: ${j.title}`);else if(d<=7)n.push(`Deadline in ${d} day(s): ${j.title} at ${j.company}`)}});
+ const p=u.prefs;if(p.domains.length)DB.jobs.filter(live).filter(j=>p.domains.includes(j.domain)&&j.posted>=new Date(Date.now()-7*864e5).toISOString().slice(0,10)).forEach(j=>n.push(`New match: ${j.title} at ${j.company}`));return n}
+// ---- views ----
+function authView(){const t={login:'Log in',register:'Create account',forgot:'Reset password'}[authMode];
+ return `<div class="card auth"><h2>JOB FINDER</h2><p class="mu">${t}</p><form onsubmit="${authMode==='login'?'doLogin':authMode==='register'?'doRegister':'doReset'}(event)">
+ ${authMode==='register'?'<label>Name</label><input name="name" required><br><br>':''}<label>Email</label><input name="email" type="email" required><br><br>
+ <label>${authMode==='forgot'?'New password':'Password'}</label><input name="pw" type="password" required minlength="8"><br><br><button class="btn p" style="width:100%">${t}</button></form><br>
+ <div class="row">${authMode!=='login'?'<a href="#" onclick="authMode=\'login\';render();return false">Log in</a>':''}${authMode!=='register'?'<a href="#" onclick="authMode=\'register\';render();return false">Register</a>':''}${authMode!=='forgot'?'<a href="#" onclick="authMode=\'forgot\';render();return false">Forgot password?</a>':''}</div>
+ <p class="mu" style="font-size:12px">Accounts are stored in this browser only. Email-based reset needs a mail service, so reset here is done directly. The first account registered becomes the administrator.</p></div>`}
+const opts=(a,sel)=>a.map(x=>`<option ${String(x)===String(sel)?'selected':''}>${esc(x)}</option>`).join('');
+function searchBox(){const f=filters;return `<div class="card"><h2>Search jobs</h2><div class="grid">
+ <div><label>Passout year</label><select id="fy"><option value="">Any</option>${opts(DB.years,f.years)}</select></div>
+ <div><label>Preferred location (comma-separated, any city/state/country)</label><input id="fl" list="locs" value="${esc(f.locs.join(', '))}" placeholder="e.g. Hyderabad, Remote"><datalist id="locs">${[...new Set(DB.jobs.map(j=>j.location).concat(MODES))].map(x=>`<option>${esc(x)}`).join('')}</datalist></div>
+ <div><label>Domain (ctrl/⌘-click for several)</label><select id="fd" multiple>${DOMAINS.map(d=>`<option ${f.domains.includes(d)?'selected':''}>${d}</option>`).join('')}</select></div>
+ <div><label>Keyword</label><input id="fk" value="${esc(f.kw)}" placeholder="Title, skill, company…"></div>
+ <div><label>Job type (multi)</label><select id="ft" multiple style="height:80px">${TYPES.map(d=>`<option ${f.types.includes(d)?'selected':''}>${d}</option>`).join('')}</select></div>
+ <div><label>Experience level</label><select id="fe"><option value="">Any</option>${opts(LEVELS,f.level)}</select></div></div>
+ <div class="row" style="margin-top:10px"><button class="btn p" onclick="runSearch()">SEARCH JOBS</button><button class="btn" onclick="clearAll()">CLEAR ALL FILTERS</button><button class="btn" onclick="showAdv=!showAdv;render()">${showAdv?'Hide':'Show'} advanced filters</button></div>
+ ${showAdv?`<div class="grid" style="margin-top:10px">${[['mode','Work mode','sel'],['minSal','Min salary'],['maxSal','Max salary'],['minExp','Min experience (yrs)'],['maxExp','Max experience (yrs)'],['edu','Education'],['skill','Required skill'],['company','Company'],['since','Posted since','date']].map(([k,l,t])=>`<div><label>${l}</label>${t==='sel'?`<select id="a_${k}"><option value="">Any</option>${opts(MODES,f.adv[k])}</select>`:`<input id="a_${k}" type="${t||'text'}" value="${esc(f.adv[k]||'')}">`}</div>`).join('')}</div>`:''}</div>`}
+function readFilters(){filters.years=$('#fy').value;filters.locs=$('#fl').value.split(',').map(s=>s.trim()).filter(Boolean);filters.domains=[...$('#fd').selectedOptions].map(o=>o.value);
+ filters.kw=$('#fk').value.trim();filters.types=[...$('#ft').selectedOptions].map(o=>o.value);filters.level=$('#fe').value;
+ if(showAdv){filters.adv={};['mode','minSal','maxSal','minExp','maxExp','edu','skill','company','since'].forEach(k=>{const v=$('#a_'+k).value;if(v)filters.adv[k]=v})}}
+function runSearch(){readFilters();page='results';render()}
+function clearAll(){filters={years:'',locs:[],domains:[],kw:'',types:[],level:'',adv:{}};render()}
+function rm(k,v){if(k==='locs'||k==='domains'||k==='types')filters[k]=filters[k].filter(x=>x!==v);else if(k==='adv')delete filters.adv[v];else filters[k]='';render()}
+function chips(){const c=[],f=filters;if(f.years)c.push(['Year: '+f.years,'years']);f.locs.forEach(l=>c.push(['Location: '+l,'locs',l]));f.domains.forEach(l=>c.push([l,'domains',l]));if(f.kw)c.push(['Keyword: '+f.kw,'kw']);f.types.forEach(l=>c.push([l,'types',l]));if(f.level)c.push([f.level,'level']);Object.keys(f.adv).forEach(k=>c.push([k+': '+f.adv[k],'adv',k]));
+ return c.map(([t,k,v])=>`<span class="chip">${esc(t)}<button aria-label="remove" onclick="rm('${k}',${JSON.stringify(v||'').replace(/"/g,'&quot;')})">✕</button></span>`).join('')}
+const empty=m=>`<div class="card mu" style="text-align:center">${m}</div>`;
+const NONE='No verified matching job opportunities found. Try changing your filters.';
+function jobList(a,m){return a.length?a.map(card).join(''):empty(m||NONE)}
+function dashboard(){const u=me(),rec=recommended(),latest=[...DB.jobs].filter(live).sort((a,b)=>b.posted.localeCompare(a.posted)).slice(0,4),rv=u.viewed.map(jobOf).filter(Boolean);
+ return `<h2>Welcome, ${esc(u.name)}</h2>${searchBox()}<div class="row"><button class="btn" onclick="nav('saved')">Saved jobs (${u.saved.length})</button><button class="btn" onclick="nav('apps')">My Applications (${u.apps.length})</button><button class="btn" onclick="nav('settings')">Profile & Settings</button></div>
+ <h2>Recommended for you</h2><p class="mu">Matched by your saved preferences (rule-based, not AI).</p>${jobList(rec,'Set your preferences in Settings to see recommendations.')}
+ <h2>Recently added jobs</h2>${jobList(latest)}<h2>Recently viewed</h2>${jobList(rv,'Nothing viewed yet.')}`}
+function resultsView(){const r=getResults();return `${searchBox()}<div>${chips()}</div><p><b>${r.length}</b> matching job(s)</p>${jobList(r)}`}
+function detail(){const j=jobOf(viewId);if(!j)return empty('Job not found');const co=(DB.companies||{})[j.company];
+ return `<button class="btn" onclick="nav('results')">← BACK TO RESULTS</button><div class="card" style="margin-top:10px"><h2>${esc(j.title)}</h2><b>${esc(j.company)}</b> ${co?`<p class="mu">${esc(co)}</p>`:''}
+ <p><span class="tag">${esc(j.type)}</span><span class="tag">${esc(j.level)}</span><span class="tag">${esc(j.mode)}</span><span class="tag">${esc(j.location)}</span> <span class="${j.verified?'ok':'bad'}">${j.verified?'✔ Verified':'⚠ Unverified'}</span>${j.expired?' <span class="bad">Expired</span>':''}</p>
+ <h3>Description</h3><p>${esc(j.desc)||'—'}</p><h3>Required qualifications</h3><p>${esc(j.qual)||'—'}</p><h3>Required skills</h3><p>${esc(j.skills.join(', '))||'—'}</p>
+ <p>Passout eligibility: ${j.years?.length?esc(j.years.join(', ')):'Not specified'}<br>Experience: ${j.exp?esc(j.exp)+' years':'Not specified'}<br>Salary: ${esc(j.salary)||'Not stated'}<br>Posted: ${esc(j.posted)||'—'} · Deadline: ${esc(j.deadline)||'Not stated'}<br>Source: ${esc(j.source)}<br>Link: ${j.url?`<a href="${esc(j.url)}" target="_blank" rel="noopener noreferrer">${esc(j.url)}</a>`:'unavailable'}</p>
+ <div class="row">${applyBtn(j)}<button class="btn" onclick="toggleSave('${j.id}')">${me().saved.includes(j.id)?'★ Saved':'☆ SAVE JOB'}</button><button class="btn" onclick="track('${j.id}')">+ Track application</button><button class="btn d" onclick="report('${j.id}')">Report listing</button></div>
+ <p class="mu" style="font-size:12px">Clicking Apply Now does not mark the job as applied. Use the tracker for that.</p></div>`}
+function report(id){const j=jobOf(id);j.reports=(j.reports||0)+1;save();toast('Reported. Thank you.')}
+function saved(){const l=me().saved.map(jobOf).filter(Boolean);return `<h2>Saved jobs</h2>${l.length?l.map(j=>card(j)).join(''):empty('No saved jobs yet.')}`}
+function apps(){const u=me();return `<h2>My Applications</h2>${u.apps.length?u.apps.map(a=>{const j=jobOf(a.id);return `<div class="card"><b>${esc(j?j.title+' — '+j.company:'Removed job')}</b><div class="row" style="margin:8px 0">
+ <select onchange="setStatus('${a.id}',this.value)" style="width:auto">${opts(STAT,a.status)}</select><span class="mu">Date: ${esc(a.date)}</span>${j?`<button class="btn" onclick="openJob('${j.id}')">Details</button>`:''}<button class="btn d" onclick="delApp('${a.id}')">Remove</button></div>
+ <textarea rows="2" placeholder="Personal notes" onchange="setNote('${a.id}',this.value)">${esc(a.note)}</textarea><div class="mu" style="font-size:12px">History: ${a.hist.map(h=>esc(h.s)+' ('+h.d+')').join(' → ')}</div></div>`}).join(''):empty('No tracked applications. Open a job and choose “Track application”.')}`}
+function settings(){const u=me(),p=u.prefs;return `<h2>Settings</h2><div class="card"><div class="grid">
+ <div><label>Name</label><input id="s_name" value="${esc(u.name)}"></div><div><label>Theme</label><select id="s_theme"><option ${u.theme==='light'?'selected':''}>light</option><option ${u.theme==='dark'?'selected':''}>dark</option></select></div>
+ <div><label>Passout year</label><select id="s_year"><option value="">Any</option>${opts(DB.years,p.year)}</select></div><div><label>Preferred locations (comma-separated)</label><input id="s_locs" value="${esc(p.locs)}"></div>
+ <div><label>Domains</label><select id="s_dom" multiple>${DOMAINS.map(d=>`<option ${p.domains.includes(d)?'selected':''}>${d}</option>`).join('')}</select></div><div><label>Skills (comma-separated)</label><input id="s_skills" value="${esc(p.skills)}"></div>
+ <div><label>Job type</label><select id="s_type"><option value="">Any</option>${opts(TYPES,p.type)}</select></div><div><label>Experience level</label><select id="s_level"><option value="">Any</option>${opts(LEVELS,p.level)}</select></div></div>
+ <br><button class="btn p" onclick="saveSettings()">Save</button></div>
+ <div class="card"><h3>Change password</h3><div class="grid"><div><label>Current</label><input id="pw0" type="password"></div><div><label>New (8+ chars)</label><input id="pw1" type="password"></div></div><br><button class="btn" onclick="changePw()">Change password</button></div>`}
+function saveSettings(){const u=me();u.name=$('#s_name').value.trim()||u.name;u.theme=$('#s_theme').value;u.prefs={year:$('#s_year').value,locs:$('#s_locs').value,domains:[...$('#s_dom').selectedOptions].map(o=>o.value),skills:$('#s_skills').value,type:$('#s_type').value,level:$('#s_level').value};save();toast('Settings saved');render()}
+async function changePw(){const u=me();if(u.hash!==await hash($('#pw0').value,u.salt))return toast('Current password is wrong');if($('#pw1').value.length<8)return toast('New password too short');u.salt=rnd();u.hash=await hash($('#pw1').value,u.salt);save();toast('Password changed')}
+function notifView(){const n=notifs();return `<h2>Notifications</h2>${n.length?n.map(x=>`<div class="card">${esc(x)}</div>`).join(''):empty('No notifications.')}<p class="mu">In-app only. No email or SMS is sent.</p>`}
+// ---- admin ----
+function admin(){const u=me();if(!u.admin)return empty('Access denied.');const J=DB.jobs,act=J.filter(live).length;
+ const tabs=['stats','jobs','add','import'].map(t=>`<a class="${adminTab===t?'on':''}" onclick="adminTab='${t}';render()">${t}</a>`).join('');
+ let b='';if(adminTab==='stats')b=`<div class="grid"><div class="card"><h3>${J.length}</h3>Total jobs</div><div class="card"><h3>${act}</h3>Active</div><div class="card"><h3>${J.length-act}</h3>Expired</div><div class="card"><h3>${J.filter(j=>j.reports).length}</h3>Reported</div></div>
+ <div class="card"><label>Passout years (comma-separated)</label><input id="yrs" value="${esc(DB.years.join(', '))}"><br><br><button class="btn" onclick="DB.years=$('#yrs').value.split(',').map(s=>s.trim()).filter(Boolean);save();toast('Years updated')">Update years</button></div>
+ <div class="card"><label>Company info (JSON: {"Company":"About…"})</label><textarea id="co" rows="3">${esc(JSON.stringify(DB.companies||{}))}</textarea><br><br><button class="btn" onclick="try{DB.companies=JSON.parse($('#co').value);save();toast('Saved')}catch{toast('Invalid JSON')}">Save companies</button></div>`;
+ if(adminTab==='jobs')b=J.length?`<div class="card" style="overflow:auto"><table><tr><th>Title</th><th>Company</th><th>Status</th><th>Reports</th><th></th></tr>${J.map(j=>`<tr><td>${esc(j.title)}</td><td>${esc(j.company)}</td><td>${j.expired?'Expired':'Active'} / ${j.verified?'Verified':'Unverified'}</td><td>${j.reports||0}</td>
+ <td class="row"><button class="btn" onclick="editJob('${j.id}')">Edit</button><button class="btn" onclick="flag('${j.id}','verified')">Verify</button><button class="btn" onclick="flag('${j.id}','expired')">Expire</button><button class="btn d" onclick="delJob('${j.id}')">Delete</button></td></tr>`).join('')}</table></div>`:empty('No jobs yet. Add one or import a file.');
+ if(adminTab==='add')b=jobForm(window.editing);
+ if(adminTab==='import')b=`<div class="card"><h3>Import CSV or JSON</h3><p class="mu">CSV columns: title,company,location,domain,skills,years,level,exp,type,mode,salary,posted,deadline,source,url,desc,qual,logo. Use ; between multiple skills/years. JSON: an array of objects with the same keys. Rows with a duplicate URL are skipped, and rows without a valid http(s) URL are imported with “link unavailable”.</p><input type="file" id="imp" accept=".csv,.json"><br><br><button class="btn p" onclick="doImport()">Import</button></div>`;
+ return `<h2>Admin dashboard</h2><nav style="margin-bottom:10px">${tabs}</nav>${b}`}
+const F=[['title','Title'],['company','Company'],['logo','Logo URL'],['location','Location'],['domain','Domain','d'],['skills','Skills (comma)'],['years','Eligible passout years (comma, blank = not specified)'],['level','Level','l'],['exp','Required experience (yrs)'],['type','Type','t'],['mode','Work mode','m'],['salary','Salary'],['posted','Posted','date'],['deadline','Deadline','date'],['source','Source (e.g. Company careers page)'],['url','Direct application URL'],['qual','Qualifications'],['desc','Description','ta']];
+function jobForm(j){j=j||{};const v=k=>Array.isArray(j[k])?j[k].join(', '):j[k]??'';
+ return `<div class="card"><div class="grid">${F.map(([k,l,t])=>`<div><label>${l}</label>${t==='d'?`<select id="j_${k}">${opts(DOMAINS,v(k))}</select>`:t==='l'?`<select id="j_${k}">${opts(LEVELS,v(k))}</select>`:t==='t'?`<select id="j_${k}">${opts(TYPES,v(k))}</select>`:t==='m'?`<select id="j_${k}">${opts(MODES,v(k))}</select>`:t==='ta'?`<textarea id="j_${k}" rows="3">${esc(v(k))}</textarea>`:`<input id="j_${k}" type="${t==='date'?'date':'text'}" value="${esc(v(k))}">`}</div>`).join('')}</div>
+ <label style="margin-top:8px"><input type="checkbox" id="j_verified" style="width:auto" ${j.verified?'checked':''}> Verified (I checked this link)</label><br><button class="btn p" onclick="saveJob('${j.id||''}')">${j.id?'Update':'Add'} job</button></div>`}
+const validUrl=u=>{try{return /^https?:$/.test(new URL(u).protocol)}catch{return false}};
+function normalize(r){const L=s=>String(s||'').split(/[;,]/).map(x=>x.trim()).filter(Boolean);
+ return {title:String(r.title||'').trim(),company:String(r.company||'').trim(),logo:validUrl(r.logo)?r.logo:'',location:r.location||'',domain:DOMAINS.includes(r.domain)?r.domain:'Other',skills:Array.isArray(r.skills)?r.skills:L(r.skills),years:Array.isArray(r.years)?r.years:L(r.years),
+ level:r.level==='Experienced'?'Experienced':'Fresher',exp:r.exp||'',type:TYPES.includes(r.type)?r.type:'Full-Time',mode:MODES.includes(r.mode)?r.mode:'On-site',salary:r.salary||'',posted:r.posted||today(),deadline:r.deadline||'',source:r.source||'Manual',url:validUrl(r.url)?r.url.trim():'',desc:r.desc||'',qual:r.qual||''}}
+function addJob(r,verified){const j=normalize(r);if(!j.title||!j.company)return 'invalid';if(j.url&&DB.jobs.some(x=>x.url===j.url))return 'dup';j.id=rnd();j.verified=!!verified&&!!j.url;DB.jobs.push(j);return 'ok'}
+function saveJob(id){const r={};F.forEach(([k])=>r[k]=$('#j_'+k).value);const ver=$('#j_verified').checked;
+ if(r.url&&!validUrl(r.url))return toast('URL must start with http:// or https://');
+ if(id){const j=jobOf(id),n=normalize(r);Object.assign(j,n,{id,verified:ver&&!!n.url,expired:j.expired});window.editing=null}else{const s=addJob(r,ver);if(s!=='ok')return toast(s==='dup'?'Duplicate URL':'Title and company required')}
+ save();toast('Saved');adminTab='jobs';render()}
+const editJob=id=>{window.editing=jobOf(id);adminTab='add';render()};
+const flag=(id,k)=>{const j=jobOf(id);j[k]=!j[k];save();render()};
+const delJob=id=>{if(confirm('Delete this job?')){DB.jobs=DB.jobs.filter(j=>j.id!==id);save();render()}};
+function parseCSV(t){const rows=[];let r=[],c='',q=false;for(let i=0;i<t.length;i++){const ch=t[i];if(q){if(ch==='"'&&t[i+1]==='"'){c+='"';i++}else if(ch==='"')q=false;else c+=ch}else if(ch==='"')q=true;else if(ch===','){r.push(c);c=''}else if(ch==='\n'||ch==='\r'){if(ch==='\r'&&t[i+1]==='\n')i++;r.push(c);c='';if(r.some(x=>x))rows.push(r);r=[]}else c+=ch}
+ r.push(c);if(r.some(x=>x))rows.push(r);const h=rows.shift().map(x=>x.trim());return rows.map(x=>Object.fromEntries(h.map((k,i)=>[k,x[i]])))}
+async function doImport(){const f=$('#imp').files[0];if(!f)return toast('Choose a file');let data;try{const t=await f.text();data=f.name.endsWith('.json')?JSON.parse(t):parseCSV(t)}catch{return toast('Could not read file')}
+ if(!Array.isArray(data))return toast('JSON must be an array');const c={ok:0,dup:0,invalid:0};data.forEach(r=>c[addJob(r,false)]++);save();toast(`Imported ${c.ok}, duplicates ${c.dup}, invalid ${c.invalid}`);adminTab='jobs';render()}
+// ---- shell ----
+function render(){const u=me();document.documentElement.dataset.theme=u?.theme||'light';const a=$('#app');
+ if(!u){a.innerHTML=authView();return}
+ const links=[['dashboard','Dashboard'],['results','Search'],['saved','Saved'],['apps','Applications'],['notif','Notifications (' +notifs().length+')'],['settings','Settings']].concat(u.admin?[['admin','Admin']]:[]);
+ a.innerHTML=`<header><b>JOB FINDER</b><nav>${links.map(([p,l])=>`<a class="${page===p?'on':''}" onclick="nav('${p}')">${l}</a>`).join('')}</nav><div class="av" onclick="menu=!menu;render()" title="Profile">${esc(u.name[0].toUpperCase())}</div></header>
+ ${menu?`<div class="card pop"><b>${esc(u.name)}</b><br><span class="mu">${esc(u.email)}</span><br><span class="ok">● SIGNED IN</span>${u.admin?' · Admin':''}<br><br><button class="btn" style="width:100%" onclick="nav('settings')">Edit Profile</button><br><br><button class="btn" style="width:100%" onclick="logout()">Logout</button></div>`:''}
+ <main>${{dashboard,results:resultsView,detail,saved,apps,settings,notif:notifView,admin}[page]()}</main>`}
+render();
+</script></body></html>
